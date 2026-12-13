@@ -1,10 +1,10 @@
 "use strict";
-const VERSION = "v4"; // sw.js usa lo stesso numero nel nome della cache
+const VERSION = "v5"; // sw.js usa lo stesso numero nel nome della cache
 const STORE = "diario.voci.v1";
 const FOOD_STORE = "diario.alimenti.v1";
 const MEALS = ["Colazione", "Pranzo", "Spuntino", "Cena"];
 const CATEGORIES = ["Frutta", "Verdura", "Cereali", "Patate", "Legumi", "Carne", "Salumi", "Pesce", "Uova",
-  "Latte e latticini", "Frutta secca e semi", "Condimenti", "Dolci", "Bevande", "Piatti pronti"];
+  "Latte e latticini", "Frutta secca e semi", "Condimenti", "Dolci", "Bevande", "Piatti pronti", "Altro"];
 const NUTRIENTS = [["Energia e macronutrienti"],
   ["kcal", "Energia", "kcal"], ["prot", "Proteine", "g"], ["carb", "Carboidrati (fibre incluse)", "g"], ["zuc", "Zuccheri", "g"],
   ["fib", "Fibre", "g"], ["fat", "Grassi", "g"], ["sat", "Grassi saturi", "g"], ["mono", "Grassi monoinsaturi", "g"],
@@ -262,18 +262,53 @@ function confirmScreen() {
   ok.style.flex = 1;
   bar.append(button("Indietro", () => history.back()), ok);
 }
+// tutte le parole cercate devono comparire nel nome o nei nomi a voce
+const plain = s => tokens(s).filter(w => w !== ",").join(" ");
+function searchFoods(q, limit) {
+  const words = plain(q).split(" ").filter(Boolean);
+  const hits = available.filter(f => { const t = plain([f.name, ...f.syn].join(" ")); return words.every(w => t.includes(w)); });
+  const starts = f => (plain(f.name).startsWith(words[0] || "") ? 0 : 1);
+  hits.sort((a, b) => starts(a) - starts(b) || a.name.length - b.name.length || a.name.localeCompare(b.name, "it"));
+  return { list: hits.slice(0, limit), more: hits.length - limit };
+}
+function results(q, limit, row_) {
+  const r = searchFoods(q, limit);
+  return [...r.list.map(row_), r.more > 0 ? note(`Altri ${r.more}: scrivi più lettere.`) : r.list.length ? null : note("Nessun alimento trovato.")].filter(Boolean);
+}
+function foodRow(f, action) {
+  const b = button("", action, "riga");
+  b.append(el("span", { textContent: f.name }), el("span", { textContent: f.cat }));
+  return b;
+}
+function foodCard(f) {
+  const own = custom.some(c => c.id === f.id);
+  const from = own ? "Creato da te." : f.src === "CREA" ? "Fonte: CREA, Tabelle di composizione degli alimenti (alimentinutrizione.it)." : "Fonte: USDA SR28.";
+  const box = el("div", { className: "elenco" }, note("Valori per 100 g. " + from));
+  if (f.est) box.append(note(`* valore preso da un alimento corrispondente USDA (${f.usda}).`, "avviso"));
+  NUTRIENTS.forEach(([key, label, unit]) => {
+    if (!label) return box.append(el("h3", { textContent: key }));
+    const i = KEYS.indexOf(key), v = f.v[i];
+    box.append(row(label + (f.est && f.est.includes(i) ? " *" : ""), v === null ? "non disponibile" : `${num(v)} ${unit}`));
+  });
+  openDialog(el("h2", { textContent: f.name }), box, el("div", { className: "azioni" }, button("Chiudi", closeDialog),
+    button(own ? "Modifica" : "Copia e modifica", () => {
+      closeDialog();
+      openForm(own ? { food: f, name: f.name } : { food: null, name: f.name, copy: f });
+    }, "pieno")));
+}
+
 function pickFood(target) {
   const list = el("div", { className: "elenco" });
   const search = el("input", { placeholder: "Cerca un alimento", ariaLabel: "Cerca un alimento" });
-  const filter = () => {
-    const q = search.value.toLowerCase().trim();
-    list.replaceChildren(...available.filter(f => f.name.toLowerCase().includes(q)).map(f => button(f.name, () => {
-      if (target) target.food = f;
-      else pending.push({ date: iso(day), meal: pending.length ? pending[pending.length - 1].meal : defaultMeal(), food: f, grams: f.portion, estimated: true });
-      closeDialog();
-      render();
-    })));
+  const choose = f => {
+    if (target) target.food = f;
+    else pending.push({ date: iso(day), meal: pending.length ? pending[pending.length - 1].meal : defaultMeal(), food: f, grams: f.portion, estimated: true });
+    closeDialog();
+    render();
   };
+  const filter = () => list.replaceChildren(...results(search.value, 60, f => button(f.name, () => choose(f))));
+  // cambiando un alimento partono subito le varianti con la stessa prima parola
+  if (target) search.value = plain(target.food.name).split(" ")[0];
   search.oninput = filter;
   filter();
   openDialog(search, list, el("div", { className: "azioni" }, button("Annulla", closeDialog)));
@@ -286,31 +321,40 @@ function openForm(what) {
   render();
   main.scrollTop = 0;
 }
+let query = "";
 function foodsScreen() {
   bar.append(note("Diario alimentare " + VERSION));
   main.append(button("+ Nuovo alimento", () => openForm({ food: null, name: "" }), "pieno"));
+  const search = el("input", { placeholder: `Cerca tra ${available.length} alimenti`, ariaLabel: "Cerca un alimento", value: query, className: "cerca" });
+  const found = el("div", { className: "card", id: "trovati" });
+  const filter = () => {
+    query = search.value;
+    found.hidden = !query.trim();
+    found.replaceChildren(...(found.hidden ? [] : results(query, 40, f => foodRow(f, () => foodCard(f)))));
+  };
+  search.oninput = filter;
+  filter();
+  main.append(search, found);
   const mine = custom.filter(f => !f.deleted).sort((a, b) => a.name.localeCompare(b.name, "it"));
-  if (!mine.length) return main.append(note("Qui compaiono gli alimenti che aggiungi tu. Poi potrai scriverli o dettarli come gli altri."));
-  main.append(el("div", { className: "card" }, ...mine.map(f => {
-    const b = button("", () => openForm({ food: f, name: f.name }), "riga");
-    b.append(el("span", { textContent: f.name }), el("span", { textContent: f.cat }));
-    return b;
-  })));
+  if (!mine.length) return main.append(note("Qui sotto compaiono gli alimenti che aggiungi tu."));
+  main.append(el("h3", { textContent: "I miei alimenti" }),
+    el("div", { className: "card" }, ...mine.map(f => foodRow(f, () => openForm({ food: f, name: f.name })))));
 }
-function foodForm({ food, name }) {
+function foodForm({ food, name, copy }) {
+  const base = food || copy; // con "copia" si parte dai valori di un altro alimento
   const field = (label, value, decimal) => {
     const input = el("input", { type: "text", value, inputMode: decimal ? "decimal" : "text" });
     return { input, node: el("label", { className: "campo" }, el("span", { textContent: label }), input) };
   };
   const shown = v => v === null || v === undefined ? "" : String(Math.round(v * 1000) / 1000).replace(".", ",");
-  const old = key => food ? food.v[KEYS.indexOf(key)] : null;
+  const old = key => base ? base.v[KEYS.indexOf(key)] : null;
   main.append(el("h1", { textContent: food ? "Modifica alimento" : "Nuovo alimento" }));
   const title = field("Nome (è quello da pronunciare)", name);
-  const others = field("Altri nomi, separati da virgola (plurale, abbreviazioni)", food ? food.syn.slice(1).join(", ") : "");
+  const others = field("Altri nomi, separati da virgola (plurale, abbreviazioni)", base ? base.syn.filter(s => plain(s) !== plain(name)).join(", ") : "");
   const cat = el("select", {}, ...CATEGORIES.map(c => el("option", { value: c, textContent: c })));
-  cat.value = food ? food.cat : "Piatti pronti";
-  const portion = field("Porzione abituale, in g o ml (usata se non dici la quantità)", food ? shown(food.portion) : "100", true);
-  const piece = field("Peso di un pezzo o di una fetta, in g (facoltativo)", food && food.piece !== food.portion ? shown(food.piece) : "", true);
+  cat.value = base && CATEGORIES.includes(base.cat) ? base.cat : "Piatti pronti";
+  const portion = field("Porzione abituale, in g o ml (usata se non dici la quantità)", base ? shown(base.portion) : "100", true);
+  const piece = field("Peso di un pezzo o di una fetta, in g (facoltativo)", base && base.piece !== base.portion ? shown(base.piece) : "", true);
   main.append(el("div", { className: "card" }, title.node, others.node,
     el("label", { className: "campo" }, el("span", { textContent: "Tipologia" }), cat), portion.node, piece.node));
 
@@ -504,7 +548,7 @@ function nutrientRows(box, s, prev) {
     box.append(item);
   }
   if (partial) box.append(note("* dato parziale: manca per qualche alimento, il valore reale è più alto."));
-  box.append(note("LARN V revisione (SINU), uomo adulto 18-59 anni. Le calorie sono una stima (Mifflin-St Jeor × attività), non un valore LARN. Alimenti di base da USDA SR28: pane e cereali possono risultare arricchiti. Integratori non inclusi."));
+  box.append(note("LARN V revisione (SINU), uomo adulto 18-59 anni. Le calorie sono una stima (Mifflin-St Jeor × attività), non un valore LARN. Alimenti da CREA (alimentinutrizione.it) e USDA SR28: in quelli USDA pane e cereali possono risultare arricchiti. Integratori non inclusi."));
 }
 
 function profileForm() {

@@ -72,3 +72,5 @@ button.riga{min-height:40px;padding:4px 0}
 .barra div{height:6px;border-radius:3px;background:#C6F24E}
 .barra div.oltre{background:#FFB86B}
 .rda>.tenue{font-size:12px;margin-top:3px}
+input.cerca{width:100%;box-sizing:border-box;margin:12px 0}
+#trovati[hidden]{display:none}
