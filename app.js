@@ -1,5 +1,5 @@
 "use strict";
-const VERSION = "v6"; // sw.js usa lo stesso numero nel nome della cache
+const VERSION = "v7"; // sw.js usa lo stesso numero nel nome della cache
 const STORE = "diario.voci.v1";
 const FOOD_STORE = "diario.alimenti.v1";
 const MEALS = ["Colazione", "Pranzo", "Spuntino", "Cena"];
@@ -158,37 +158,100 @@ function navigator_(title, move, forward) {
   if (!forward) next.style.visibility = "hidden";
   main.append(el("div", { className: "nav" }, prev, el("h1", { textContent: title }), next));
 }
+function themeDialog() {
+  const now = themeChoice();
+  openDialog(el("h2", { textContent: "Tema" }), el("div", {}, ...[["auto", "Come il telefono"], ["light", "Chiaro (Bosco)"], ["dark", "Scuro (Notte con foglie)"]]
+    .map(([v, t]) => button(t, () => {
+      try { localStorage.setItem(THEME_STORE, v); } catch (e) { toast("Non riesco a ricordare la scelta."); }
+      applyTheme(v);
+      closeDialog();
+    }, v === now ? "pieno scelta" : "scelta"))), el("div", { className: "azioni" }, button("Chiudi", closeDialog)));
+}
+const kcalOf = list => list.reduce((t, e) => t + (e.food.v[0] || 0) * e.grams / 100, 0);
+function weekStrip(refs) {
+  const monday = addDays(day, -((day.getDay() + 6) % 7)), today = iso(new Date());
+  const all = between(iso(monday), iso(addDays(monday, 6)));
+  return el("div", { className: "settimana" }, ..."LMMGVSD".split("").map((letter, i) => {
+    const d = addDays(monday, i), date = iso(d), kcal = kcalOf(all.filter(e => e.date === date));
+    const b = button("", () => { day = d; render(); }, date === iso(day) ? "scelto" : "");
+    b.append(el("span", { textContent: letter }), ring(36, 4, refs.kcal ? kcal / refs.kcal.target : 0, [el("span", { textContent: d.getDate() })]));
+    b.ariaLabel = `${fmt(d, { weekday: "long", day: "numeric" })}, ${int(kcal)} kcal`;
+    b.disabled = date > today;
+    return b;
+  }));
+}
+function hero(s, refs) {
+  const at = key => KEYS.indexOf(key);
+  const net = Math.max(0, s.total[at("carb")] - s.total[at("fib")]);
+  const macro = (label, value, ref, partial) => {
+    const goal = ref && (ref.target !== undefined ? ref.target : ref.min);
+    const range = ref && ref.min !== undefined ? `${int(ref.min)}–${int(ref.max)}` : goal ? int(goal) : "";
+    return progress(label + (partial ? " *" : ""), `${int(value)}${range ? "/" + range : ""} g`, goal ? value / goal : 0, ref && ref.max !== undefined && value > ref.max);
+  };
+  const kcal = s.total[0];
+  return el("div", { className: "card eroe" },
+    ring(128, 12, refs.kcal ? kcal / refs.kcal.target : 0, [el("strong", { textContent: int(kcal) }),
+      el("span", { textContent: (refs.kcal ? `di ${int(refs.kcal.target)} kcal` : "kcal") + (s.missing[0] ? " *" : "") })]),
+    el("div", { className: "macro" }, macro("Proteine", s.total[at("prot")], refs.prot, s.missing[at("prot")]),
+      macro("Carboidrati", net, refs.carb, s.missing[at("carb")]), macro("Grassi", s.total[at("fat")], refs.fat, s.missing[at("fat")])));
+}
+const TIPS = [["vc", "vitamina C", "mg", "Un kiwi, un’arancia o dei peperoni aiutano."], ["fib", "fibra", "g", "Legumi, verdura o pane integrale aiutano."],
+  ["ca", "calcio", "mg", "Latte, yogurt o formaggio aiutano."], ["fe", "ferro", "mg", "Lenticchie, fagioli o carne aiutano."],
+  ["mg", "magnesio", "mg", "Frutta secca, legumi o cereali integrali aiutano."], ["k", "potassio", "mg", "Banane, patate, legumi o verdura aiutano."],
+  ["va", "vitamina A", "µg", "Carote, zucca o spinaci aiutano."], ["ve", "vitamina E", "mg", "Mandorle, nocciole o olio d’oliva aiutano."],
+  ["fol", "folati", "µg", "Verdura a foglia o legumi aiutano."], ["zn", "zinco", "mg", "Carne, legumi o semi di zucca aiutano."]];
+// un solo consiglio, e solo se il dato c'e per tutti gli alimenti del giorno
+function tip(s, refs, today) {
+  if (s.entries < 3) return null;
+  const low = TIPS.map(t => {
+    const i = KEYS.indexOf(t[0]), ref = refs[t[0]];
+    return !ref || !ref.target || s.missing[i] ? null : { t, value: s.total[i], goal: ref.target, share: s.total[i] / ref.target };
+  }).filter(x => x && x.share < 0.6).sort((a, b) => a.share - b.share)[0];
+  if (!low) return null;
+  const [, name, unit, advice] = low.t;
+  return el("div", { className: "card consiglio" }, el("span", { className: "punto" }),
+    el("span", { textContent: `${today ? "Finora oggi" : "In questo giorno"} poco apporto di ${name}: ${num(low.value)} di ${num(low.goal)} ${unit}. ${advice}` }));
+}
 function dayScreen() {
-  const date = iso(day), today = date === iso(new Date());
+  const date = iso(day), today = date === iso(new Date()), refs = references(loadProfile());
+  const theme = button("", themeDialog, "tema");
+  theme.ariaLabel = "Cambia tema";
+  theme.append(icon(PALETTE_ICON));
+  main.append(el("header", { className: "marchio" }, bowl(34), el("strong", { textContent: "Cibanza" }), theme));
   navigator_(today ? "Oggi" : fmt(day, { weekday: "long", day: "numeric", month: "long" }), n => { day = addDays(day, n); }, !today);
+  main.append(weekStrip(refs));
   const list = between(date, date), s = stats(list);
   if (list.length) {
-    const tile = (i, label) => el("div", { className: "tessera" }, el("strong", { textContent: `${num(Math.round(s.total[i]))} g` }), el("span", { textContent: label }));
-    main.append(
-      el("div", { className: "totale" }, el("span", { textContent: "Totale (stima)" + (s.missing[0] ? " *" : "") }),
-        el("span", {}, el("strong", { textContent: int(s.total[0]) }), " kcal")),
-      el("div", { className: "tessere" }, tile(1, "Proteine"), tile(3, "Carboidrati"), tile(2, "Grassi")),
-      button("Tutti i nutrienti di questo giorno", () => {
-        const box = el("div");
-        nutrientRows(box, s);
-        openDialog(el("h2", { textContent: "Nutrienti del giorno" }), box, el("div", { className: "azioni" }, button("Chiudi", closeDialog, "pieno")));
-      }, "largo"));
+    main.append(hero(s, refs));
+    if (!refs.kcal) main.append(button("Imposta i tuoi riferimenti", () => openForm({ profile: true }), "largo"));
   }
   MEALS.forEach((name, m) => {
     const items = list.filter(e => e.meal === m);
     if (!items.length) return;
-    const kcal = items.reduce((t, e) => t + (e.food.v[0] || 0) * e.grams / 100, 0);
+    const cats = [...new Set(items.map(e => e.food.cat))];
     main.append(el("div", { className: "card" },
-      el("div", { className: "pasto" }, el("h2", { textContent: name }), el("span", { textContent: `${int(kcal)} kcal` })),
+      el("div", { className: "pasto" }, span("riquadro", "") , el("h2", { textContent: name }), el("span", { textContent: `${int(kcalOf(items))} kcal` })),
       ...items.map(e => {
         const b = button("", () => editEntry(e), "riga");
         b.append(el("span", {}, e.food.name + " ", el("span", { className: "tenue", textContent: `${int(e.grams)} g` })),
           el("span", { textContent: e.food.v[0] === null ? "–" : int(e.food.v[0] * e.grams / 100) }));
         return b;
-      })));
+      }),
+      el("div", { className: "etichette" }, ...cats.map(c => el("span", {}, icon(c, 15), c)))));
+    main.lastChild.querySelector(".riquadro").append(icon(MEAL_ICONS[m]));
   });
-  main.append(note(list.length ? "Tocca un alimento per correggerlo o eliminarlo."
-    : "Niente in questo giorno.\n\nScrivi o detta, per esempio:\n«a pranzo 80 grammi di pasta al pomodoro e una mela»"));
+  if (list.length) {
+    const advice = tip(s, refs, today);
+    if (advice) main.append(advice);
+    main.append(button("Tutti i nutrienti di questo giorno", () => {
+      const box = el("div");
+      nutrientRows(box, s);
+      openDialog(el("h2", { textContent: "Nutrienti del giorno" }), box, el("div", { className: "azioni" }, button("Chiudi", closeDialog, "pieno")));
+    }, "largo"), note("Tocca un alimento per correggerlo o eliminarlo."));
+  } else {
+    main.append(el("div", { className: "vuoto" }, el("div", { className: "disco" }, bowl(110)), el("h2", { textContent: "La ciotola è vuota" }),
+      note("Scrivi o detta, per esempio:\n«a pranzo 80 grammi di pasta al pomodoro e una mela»")));
+  }
 
   const ok = button("OK", () => understand(input.value));
   ok.hidden = !draft.trim();
@@ -465,7 +528,7 @@ function dictate() {
     if (!cancelled && text) understand(text);
     else if (!cancelled && !failed) toast("Non ho sentito niente, riprova.");
   };
-  openDialog(el("h2", { textContent: "Ti ascolto" }), heard, el("div", { className: "azioni" },
+  openDialog(el("h2", { textContent: "Ti ascolto" }), span("onda", "<i></i>".repeat(15)), heard, el("div", { className: "azioni" },
     button("Annulla", () => { cancelled = true; rec.abort(); closeDialog(); }),
     button("Ho finito", () => rec.stop(), "pieno")));
   dlg.oncancel = () => { cancelled = true; rec.abort(); };
@@ -488,12 +551,25 @@ function periodScreen(week) {
   const s = stats(between(iso(from), iso(to))), prev = stats(between(iso(pFrom), iso(addDays(from, -1))));
   if (!s.entries) return main.append(note("Nessun alimento registrato in questo periodo."));
   main.append(note(`Giorni con almeno un alimento: ${s.days} (periodo precedente: ${prev.days}). Le medie usano solo questi giorni: un giorno compilato a metà le abbassa.`));
-  main.append(el("div", { className: "card" }, el("h2", { textContent: "Tipologie di cibo" }),
-    ...CATEGORIES.filter(c => s.cats[c] || prev.cats[c]).map(c => {
+  const refs = references(loadProfile()), list = between(iso(from), iso(to)), days = [];
+  for (let d = new Date(from); iso(d) <= iso(to); d = addDays(d, 1)) {
+    const date = iso(d), n = d.getDate();
+    days.push({ value: kcalOf(list.filter(e => e.date === date)), today: date === iso(new Date()),
+      label: week ? fmt(d, { weekday: "short" }) : n === 1 || n % 5 === 0 ? n : "" });
+  }
+  const target = refs.kcal && refs.kcal.target;
+  main.append(el("div", { className: "card" }, el("div", { className: "nota", textContent: "Media dei giorni compilati" }),
+    el("div", { className: "media" }, el("strong", { textContent: int(s.total[0] / s.days) }), " kcal al giorno"),
+    columns(days, target), note((target ? `Linea: ${int(target)} kcal. In arancio i giorni sopra.` : "Imposta i tuoi riferimenti per vedere la linea delle calorie.") + " In grigio il giorno in corso.")));
+  main.append(el("h2", { textContent: "Cosa hai mangiato" }), el("div", { className: "riquadri" },
+    ...CATEGORIES.filter(c => s.cats[c] || prev.cats[c]).sort((a, b) => (s.cats[b] || [0])[0] - (s.cats[a] || [0])[0]).map((c, i) => {
       const now = s.cats[c] || [0, 0], old = prev.cats[c] || [0, 0];
-      const times = n => n === 1 ? "1 volta" : `${n} volte`;
-      return row(`${c}\nprima: ${times(old[0])}, ${int(old[1])} g`, `${times(now[0])}\n${int(now[1])} g`);
+      return el("div", { className: i === 0 ? "primo" : "" }, icon(c, 26), el("strong", { textContent: `${now[0]}×` }), el("span", { textContent: c }),
+        el("small", { textContent: `${int(now[1])} g · prima ${old[0]}×` }));
     })));
+  const at = key => s.total[KEYS.indexOf(key)];
+  const split = splitBar([["Proteine", at("prot") * 4], ["Carboidrati", Math.max(0, at("carb") - at("fib")) * 4], ["Grassi", at("fat") * 9]]);
+  if (split) main.append(split);
   const card = el("div", { className: "card" }, el("h2", { textContent: "Nutrienti: totale e media al giorno" }));
   nutrientRows(card, s, prev);
   main.append(card);
