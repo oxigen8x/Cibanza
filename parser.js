@@ -58,7 +58,7 @@ function makeParser(foods) {
   const names = new Map();
   let longest = 1;
   for (const f of foods) for (const s of f.syn) {
-    const t = tokens(s);
+    const t = tokens(s).filter(w => w !== ",");
     names.set(t.join(" "), f);
     longest = Math.max(longest, t.length);
   }

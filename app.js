@@ -1,5 +1,6 @@
 "use strict";
 const STORE = "diario.voci.v1";
+const FOOD_STORE = "diario.alimenti.v1";
 const MEALS = ["Colazione", "Pranzo", "Spuntino", "Cena"];
 const CATEGORIES = ["Frutta", "Verdura", "Cereali", "Patate", "Legumi", "Carne", "Salumi", "Pesce", "Uova",
   "Latte e latticini", "Frutta secca e semi", "Condimenti", "Dolci", "Bevande", "Piatti pronti"];
@@ -16,11 +17,32 @@ const NUTRIENTS = [["Energia e macronutrienti"],
   ["ca", "Calcio", "mg"], ["fe", "Ferro", "mg"], ["mg", "Magnesio", "mg"], ["p", "Fosforo", "mg"], ["k", "Potassio", "mg"],
   ["na", "Sodio", "mg"], ["zn", "Zinco", "mg"], ["cu", "Rame", "mg"], ["mn", "Manganese", "mg"], ["se", "Selenio", "µg"]];
 
-const byId = new Map(FOODS.map(f => [f.id, f]));
-const parse = makeParser(FOODS);
+// alimenti di base piu quelli creati dall'utente; quelli eliminati restano per lo storico
+let byId, available, parse, custom = [];
+function loadFoods() {
+  const raw = localStorage.getItem(FOOD_STORE);
+  if (raw) {
+    try { custom = JSON.parse(raw); }
+    catch (e) { toast("I tuoi alimenti salvati sono illeggibili: non li sovrascrivo."); throw e; }
+  }
+  refreshFoods();
+}
+function refreshFoods() {
+  byId = new Map([...FOODS, ...custom].map(f => [f.id, f]));
+  // i tuoi vengono per ultimi: a parita di nome vincono su quelli di base
+  available = [...FOODS, ...custom.filter(f => !f.deleted)];
+  parse = makeParser(available);
+}
+function saveFoods(list) {
+  try { localStorage.setItem(FOOD_STORE, JSON.stringify(list)); }
+  catch (e) { toast("Salvataggio non riuscito: memoria del browser piena o bloccata."); return false; }
+  custom = list;
+  refreshFoods();
+  return true;
+}
 const $ = id => document.getElementById(id);
 const main = $("main"), bar = $("bar"), tabs = $("tabs"), dlg = $("dlg");
-let tab = 0, day = new Date(), period = new Date(), pending = null, unknown = [], draft = "", recognition = null;
+let editing = false, tab = 0, day = new Date(), period = new Date(), pending = null, unknown = [], draft = "", recognition = null;
 
 // ---------- dati ----------
 function load() {
@@ -87,10 +109,11 @@ function render() {
   tabs.replaceChildren();
   bar.replaceChildren();
   main.replaceChildren();
+  if (editing) return foodForm(editing);
   if (pending) return confirmScreen();
-  ["Giorno", "Settimana", "Mese"].forEach((n, i) =>
+  ["Giorno", "Settimana", "Mese", "Alimenti"].forEach((n, i) =>
     tabs.append(button(n, () => { tab = i; period = new Date(); render(); }, tab === i ? "pieno" : "")));
-  if (tab === 0) dayScreen(); else periodScreen(tab === 1);
+  if (tab === 0) dayScreen(); else if (tab === 3) foodsScreen(); else periodScreen(tab === 1);
 }
 function navigator_(title, move, forward) {
   const prev = button("‹", () => { move(-1); render(); });
@@ -159,7 +182,11 @@ function understand(sentence) {
   render();
 }
 // il tasto indietro di Android chiude la conferma
-window.addEventListener("popstate", () => { pending = null; if (dlg.open) dlg.close(); render(); });
+window.addEventListener("popstate", () => {
+  if (dlg.open) dlg.close();
+  if (editing) editing = false; else pending = null;
+  render();
+});
 function confirmScreen() {
   main.append(el("h1", { textContent: "Ho capito bene?" }),
     note(`${fmt(day, { weekday: "long", day: "numeric", month: "long" })}\n«${draft}»`));
@@ -174,7 +201,8 @@ function confirmScreen() {
       el("div", { className: "quantita" }, g, el("span", { className: "nota", textContent: e.estimated ? "g (quantità ipotizzata)" : "g" }),
         button("Togli", () => { pending.splice(pending.indexOf(e), 1); render(); }))));
   }
-  main.append(button("+ Aggiungi dall'elenco", () => pickFood(null)));
+  main.append(button("+ Aggiungi dall'elenco", () => pickFood(null)),
+    button("+ Crea nuovo alimento", () => openForm({ food: null, name: unknown[0] || "" })));
   const ok = button("Salva", () => {
     if (!pending.length) return toast("Non c'è niente da salvare");
     const bad = pending.find(e => !(e.grams > 0));
@@ -194,7 +222,7 @@ function pickFood(target) {
   const search = el("input", { placeholder: "Cerca un alimento", ariaLabel: "Cerca un alimento" });
   const filter = () => {
     const q = search.value.toLowerCase().trim();
-    list.replaceChildren(...FOODS.filter(f => f.name.toLowerCase().includes(q)).map(f => button(f.name, () => {
+    list.replaceChildren(...available.filter(f => f.name.toLowerCase().includes(q)).map(f => button(f.name, () => {
       if (target) target.food = f;
       else pending.push({ date: iso(day), meal: pending.length ? pending[pending.length - 1].meal : defaultMeal(), food: f, grams: f.portion, estimated: true });
       closeDialog();
@@ -204,6 +232,125 @@ function pickFood(target) {
   search.oninput = filter;
   filter();
   openDialog(search, list, el("div", { className: "azioni" }, button("Annulla", closeDialog)));
+}
+
+// ---------- i miei alimenti ----------
+function openForm(what) {
+  editing = what;
+  history.pushState({ form: true }, "");
+  render();
+  main.scrollTop = 0;
+}
+function foodsScreen() {
+  main.append(button("+ Nuovo alimento", () => openForm({ food: null, name: "" }), "pieno"));
+  const mine = custom.filter(f => !f.deleted).sort((a, b) => a.name.localeCompare(b.name, "it"));
+  if (!mine.length) return main.append(note("Qui compaiono gli alimenti che aggiungi tu. Poi potrai scriverli o dettarli come gli altri."));
+  main.append(el("div", { className: "card" }, ...mine.map(f => {
+    const b = button("", () => openForm({ food: f, name: f.name }), "riga");
+    b.append(el("span", { textContent: f.name }), el("span", { textContent: f.cat }));
+    return b;
+  })));
+}
+function foodForm({ food, name }) {
+  const field = (label, value, decimal) => {
+    const input = el("input", { type: "text", value, inputMode: decimal ? "decimal" : "text" });
+    return { input, node: el("label", { className: "campo" }, el("span", { textContent: label }), input) };
+  };
+  const shown = v => v === null || v === undefined ? "" : String(Math.round(v * 1000) / 1000).replace(".", ",");
+  const old = key => food ? food.v[KEYS.indexOf(key)] : null;
+  main.append(el("h1", { textContent: food ? "Modifica alimento" : "Nuovo alimento" }));
+  const title = field("Nome (è quello da pronunciare)", name);
+  const others = field("Altri nomi, separati da virgola (plurale, abbreviazioni)", food ? food.syn.slice(1).join(", ") : "");
+  const cat = el("select", {}, ...CATEGORIES.map(c => el("option", { value: c, textContent: c })));
+  cat.value = food ? food.cat : "Piatti pronti";
+  const portion = field("Porzione abituale, in g o ml (usata se non dici la quantità)", food ? shown(food.portion) : "100", true);
+  const piece = field("Peso di un pezzo o di una fetta, in g (facoltativo)", food && food.piece !== food.portion ? shown(food.piece) : "", true);
+  main.append(el("div", { className: "card" }, title.node, others.node,
+    el("label", { className: "campo" }, el("span", { textContent: "Tipologia" }), cat), portion.node, piece.node));
+
+  main.append(note("Valori per 100 g (o 100 ml). Lascia vuoto ciò che non conosci: non verrà contato come zero."));
+  const inputs = {};
+  let group;
+  for (const [key, label, unit] of NUTRIENTS) {
+    if (!label) {
+      group = el("details", { className: "card", open: !group }, el("summary", { textContent: key }));
+      main.append(group);
+      continue;
+    }
+    let value = old(key);
+    // in archivio i carboidrati includono le fibre, in etichetta no
+    if (key === "carb" && value !== null && old("fib") !== null) value = Math.max(0, value - old("fib"));
+    const f = field(`${key === "carb" ? "Carboidrati (come in etichetta, senza fibre)" : label} (${unit})`, shown(value), true);
+    inputs[key] = f.input;
+    group.append(f.node);
+    if (key === "na") {
+      const salt = field("Sale (g), se l'etichetta non riporta il sodio", "", true);
+      inputs.salt = salt.input;
+      group.append(salt.node);
+    }
+  }
+
+  const submit = () => {
+    const bad = (input, msg) => { const d = input.closest("details"); if (d) d.open = true; input.focus(); toast(msg); };
+    const read = (input, max) => {
+      const s = input.value.trim().replace(",", ".");
+      if (!s) return null;
+      const v = Number(s);
+      return v >= 0 && v <= max ? v : undefined;
+    };
+    const values = {};
+    for (const [key, label, unit] of NUTRIENTS) {
+      if (!label) continue;
+      const max = unit === "g" ? 100 : unit === "kcal" ? 900 : 1000000;
+      values[key] = read(inputs[key], max);
+      if (values[key] === undefined) return bad(inputs[key], `Valore non valido: ${label}`);
+    }
+    const salt = read(inputs.salt, 100);
+    if (salt === undefined) return bad(inputs.salt, "Valore non valido: Sale");
+    if (values.na === null && salt !== null) values.na = salt * 400;
+    if (values.carb !== null && values.fib !== null) values.carb += values.fib;
+
+    const clean = s => tokens(s).filter(w => w !== ",").join(" ");
+    const main_ = title.input.value.trim();
+    const syn = [main_, ...others.input.value.split(",").map(s => s.trim()).filter(Boolean)];
+    if (!main_) return bad(title.input, "Scrivi il nome");
+    const useless = syn.find(s => clean(s).split(" ").every(w => !w || IGNORE.has(w) || number(w) !== null || exactUnit(w) > 0));
+    if (useless !== undefined) return bad(title.input, `«${useless}» non si può riconoscere: usa un nome più preciso`);
+    const taken = custom.find(f => !f.deleted && (!food || f.id !== food.id) && f.syn.some(a => syn.some(b => clean(a) === clean(b))));
+    if (taken) return bad(title.input, `Nome già usato da: ${taken.name}`);
+    const por = read(portion.input, 5000), pz = read(piece.input, 5000);
+    if (!por) return bad(portion.input, "Indica la porzione in grammi");
+    if (pz === undefined || pz === 0) return bad(piece.input, "Peso del pezzo non valido");
+
+    const item = { id: food ? food.id : "u" + Date.now(), name: main_, cat: cat.value, portion: por, piece: pz || por,
+      approx: false, syn, v: KEYS.map(k => values[k] === undefined ? null : values[k]) };
+    const list = custom.slice(), i = list.findIndex(f => f.id === item.id);
+    if (i >= 0) list[i] = item; else list.push(item);
+    if (!saveFoods(list)) return;
+    if (pending) addToPending(item);
+    toast(`«${item.name}» salvato`);
+    history.back();
+  };
+  const save_ = button("Salva alimento", submit, "pieno");
+  save_.style.flex = 1;
+  bar.append(button("Annulla", () => history.back()), food ? button("Elimina", () => {
+    openDialog(el("h2", { textContent: `Eliminare ${food.name}?` }),
+      note("Non sarà più riconosciuto. I pasti già registrati restano nel diario."),
+      el("div", { className: "azioni" }, button("No", closeDialog), button("Elimina", () => {
+        if (saveFoods(custom.map(f => f.id === food.id ? { ...f, deleted: true } : f))) history.back();
+      }, "pieno")));
+  }) : "", save_);
+}
+// creato dalla conferma: aggiorna le voci in attesa senza perdere le correzioni fatte
+function addToPending(item) {
+  const r = parse(draft);
+  for (const e of pending) if (e.food.id === item.id) e.food = item;
+  const found = r.items.filter(i => i.food.id === item.id);
+  if (!pending.some(e => e.food.id === item.id)) {
+    for (const i of found.length ? found : [{ grams: item.portion, estimated: true, meal: -1 }])
+      pending.push({ date: iso(day), meal: i.meal >= 0 ? i.meal : defaultMeal(), food: item, grams: i.grams, estimated: i.estimated });
+  }
+  unknown = r.unknown;
 }
 
 // ---------- voce ----------
@@ -236,7 +383,7 @@ function dictate() {
 }
 document.addEventListener("visibilitychange", () => {
   if (document.hidden && recognition) recognition.abort();
-  else if (!document.hidden && !pending && !dlg.open) render();
+  else if (!document.hidden && !pending && !editing && !dlg.open) render();
 });
 
 // ---------- settimana e mese ----------
@@ -279,6 +426,7 @@ function nutrientRows(box, s, prev) {
   box.append(note("Stime da USDA SR28 (alimenti americani). Pasta, riso, carne e pesce: peso a crudo, salvo diversa indicazione. Integratori non inclusi."));
 }
 
+loadFoods();
 render();
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js");
