@@ -1,4 +1,4 @@
-# Diario alimentare
+# Cibanza
 
 App web installabile (PWA). Il diario resta nel browser del telefono.
 

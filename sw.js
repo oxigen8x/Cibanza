@@ -1,5 +1,5 @@
 // Prima la rete (cosi gli aggiornamenti arrivano da soli), poi la copia salvata.
-const CACHE = "diario-v5";
+const CACHE = "diario-v6";
 const FILES = ["./", "index.html", "style.css", "app.js", "parser.js", "foods.js", "foods-crea.js", "manifest.webmanifest", "icona-192.png", "icona-512.png", "manrope-latin-400-normal.woff2", "manrope-latin-600-normal.woff2", "manrope-latin-800-normal.woff2"];
 self.addEventListener("install", e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting()));

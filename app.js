@@ -1,5 +1,5 @@
 "use strict";
-const VERSION = "v5"; // sw.js usa lo stesso numero nel nome della cache
+const VERSION = "v6"; // sw.js usa lo stesso numero nel nome della cache
 const STORE = "diario.voci.v1";
 const FOOD_STORE = "diario.alimenti.v1";
 const MEALS = ["Colazione", "Pranzo", "Spuntino", "Cena"];
@@ -323,7 +323,7 @@ function openForm(what) {
 }
 let query = "";
 function foodsScreen() {
-  bar.append(note("Diario alimentare " + VERSION));
+  bar.append(note("Cibanza " + VERSION));
   main.append(button("+ Nuovo alimento", () => openForm({ food: null, name: "" }), "pieno"));
   const search = el("input", { placeholder: `Cerca tra ${available.length} alimenti`, ariaLabel: "Cerca un alimento", value: query, className: "cerca" });
   const found = el("div", { className: "card", id: "trovati" });
