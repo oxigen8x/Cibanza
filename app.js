@@ -1,4 +1,5 @@
 "use strict";
+const VERSION = "v3"; // sw.js usa lo stesso numero nel nome della cache
 const STORE = "diario.voci.v1";
 const FOOD_STORE = "diario.alimenti.v1";
 const MEALS = ["Colazione", "Pranzo", "Spuntino", "Cena"];
@@ -128,31 +129,41 @@ function dayScreen() {
   navigator_(today ? "Oggi" : fmt(day, { weekday: "long", day: "numeric", month: "long" }), n => { day = addDays(day, n); }, !today);
   const list = between(date, date), s = stats(list);
   if (list.length) {
-    main.append(el("div", { className: "card" },
-      el("h2", { textContent: `${int(s.total[0])} kcal (stima)` }),
-      note(`Proteine ${num(s.total[1])} g · Carboidrati ${num(s.total[3])} g · Grassi ${num(s.total[2])} g`),
+    const tile = (i, label) => el("div", { className: "tessera" }, el("strong", { textContent: `${num(Math.round(s.total[i]))} g` }), el("span", { textContent: label }));
+    main.append(
+      el("div", { className: "totale" }, el("span", { textContent: "Totale (stima)" + (s.missing[0] ? " *" : "") }),
+        el("span", {}, el("strong", { textContent: int(s.total[0]) }), " kcal")),
+      el("div", { className: "tessere" }, tile(1, "Proteine"), tile(3, "Carboidrati"), tile(2, "Grassi")),
       button("Tutti i nutrienti di questo giorno", () => {
         const box = el("div");
         nutrientRows(box, s);
         openDialog(el("h2", { textContent: "Nutrienti del giorno" }), box, el("div", { className: "azioni" }, button("Chiudi", closeDialog, "pieno")));
-      })));
+      }, "largo"));
   }
   MEALS.forEach((name, m) => {
     const items = list.filter(e => e.meal === m);
     if (!items.length) return;
-    main.append(el("div", { className: "card" }, el("h2", { textContent: name }), ...items.map(e => {
-      const b = button("", () => editEntry(e), "riga");
-      const kcal = e.food.v[0] === null ? "" : ` · ${int(e.food.v[0] * e.grams / 100)} kcal`;
-      b.append(el("span", { textContent: e.food.name }), el("span", { textContent: `${int(e.grams)} g${kcal}` }));
-      return b;
-    })));
+    const kcal = items.reduce((t, e) => t + (e.food.v[0] || 0) * e.grams / 100, 0);
+    main.append(el("div", { className: "card" },
+      el("div", { className: "pasto" }, el("h2", { textContent: name }), el("span", { textContent: `${int(kcal)} kcal` })),
+      ...items.map(e => {
+        const b = button("", () => editEntry(e), "riga");
+        b.append(el("span", {}, e.food.name + " ", el("span", { className: "tenue", textContent: `${int(e.grams)} g` })),
+          el("span", { textContent: e.food.v[0] === null ? "–" : int(e.food.v[0] * e.grams / 100) }));
+        return b;
+      })));
   });
   main.append(note(list.length ? "Tocca un alimento per correggerlo o eliminarlo."
     : "Niente in questo giorno.\n\nScrivi o detta, per esempio:\n«a pranzo 80 grammi di pasta al pomodoro e una mela»"));
 
+  const ok = button("OK", () => understand(input.value));
+  ok.hidden = !draft.trim();
   const input = el("input", { placeholder: "Cosa hai mangiato?", value: draft, ariaLabel: "Cosa hai mangiato", enterKeyHint: "done",
-    oninput: e => { draft = e.target.value; }, onkeydown: e => { if (e.key === "Enter") understand(input.value); } });
-  bar.append(input, button("OK", () => understand(input.value)), button("🎤 Detta", dictate, "pieno"));
+    oninput: e => { draft = e.target.value; ok.hidden = !draft.trim(); }, onkeydown: e => { if (e.key === "Enter") understand(input.value); } });
+  const mic = button("", dictate, "pieno microfono");
+  mic.ariaLabel = "Detta";
+  mic.innerHTML = '<svg aria-hidden="true" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>';
+  bar.append(input, ok, mic);
 }
 function editEntry(e) {
   const meal = mealSelect(e.meal), g = gramsInput(e.grams);
@@ -242,6 +253,7 @@ function openForm(what) {
   main.scrollTop = 0;
 }
 function foodsScreen() {
+  bar.append(note("Diario alimentare " + VERSION));
   main.append(button("+ Nuovo alimento", () => openForm({ food: null, name: "" }), "pieno"));
   const mine = custom.filter(f => !f.deleted).sort((a, b) => a.name.localeCompare(b.name, "it"));
   if (!mine.length) return main.append(note("Qui compaiono gli alimenti che aggiungi tu. Poi potrai scriverli o dettarli come gli altri."));
