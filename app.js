@@ -1,5 +1,5 @@
 "use strict";
-const VERSION = "v3"; // sw.js usa lo stesso numero nel nome della cache
+const VERSION = "v4"; // sw.js usa lo stesso numero nel nome della cache
 const STORE = "diario.voci.v1";
 const FOOD_STORE = "diario.alimenti.v1";
 const MEALS = ["Colazione", "Pranzo", "Spuntino", "Cena"];
@@ -17,6 +17,40 @@ const NUTRIENTS = [["Energia e macronutrienti"],
   ["Minerali"],
   ["ca", "Calcio", "mg"], ["fe", "Ferro", "mg"], ["mg", "Magnesio", "mg"], ["p", "Fosforo", "mg"], ["k", "Potassio", "mg"],
   ["na", "Sodio", "mg"], ["zn", "Zinco", "mg"], ["cu", "Rame", "mg"], ["mn", "Manganese", "mg"], ["se", "Selenio", "µg"]];
+
+// ---------- riferimenti LARN V revisione (SINU), maschi 18-59 anni ----------
+const PROFILE_STORE = "diario.profilo.v1";
+const LARN = { va: 750, vc: 105, vd: 15, ve: 13, vk: 135, b2: 1.6, b3: 18, b5: 5, b6: 1.6, fol: 330, b12: 4,
+  ca: 950, fe: 10, mg: 350, p: 550, k: 4500, zn: 12, cu: 1.4, mn: 2.5, se: 55 };
+const PALS = [["1.4", "Poco attivo (lavoro seduto, poco movimento)"], ["1.6", "Moderatamente attivo"], ["1.8", "Molto attivo"]];
+function loadProfile() {
+  try { return { own: {}, ...JSON.parse(localStorage.getItem(PROFILE_STORE)) }; }
+  catch (e) { return { own: {} }; }
+}
+// energia: stima del metabolismo (Mifflin-St Jeor) per il livello di attivita
+function energyOf(pr) {
+  if (!(pr.weight && pr.height && pr.age && pr.pal)) return null;
+  return Math.round((10 * pr.weight + 6.25 * pr.height - 5 * pr.age + 5) * pr.pal / 10) * 10;
+}
+function references(pr) {
+  const r = {};
+  for (const [k, v] of Object.entries(LARN)) r[k] = { target: v };
+  const kcal = pr.own.kcal || energyOf(pr);
+  if (pr.weight) r.prot = { target: 0.9 * pr.weight };
+  r.fib = { target: 25 };
+  r.salt = { max: 5 };
+  if (kcal) {
+    r.kcal = { target: kcal };
+    r.b1 = { target: 0.4 * kcal / 1000 };
+    r.carb = { min: 0.45 * kcal / 4, max: 0.60 * kcal / 4 };
+    r.fat = { min: 0.20 * kcal / 9, max: 0.35 * kcal / 9 };
+    r.sat = { max: 0.10 * kcal / 9 };
+    r.zuc = { max: 0.15 * kcal / 4 };
+  }
+  // i valori scritti da te sostituiscono quelli calcolati
+  for (const [k, v] of Object.entries(pr.own)) r[k] = k === "sat" || k === "zuc" || k === "salt" ? { max: v } : { target: v };
+  return r;
+}
 
 // alimenti di base piu quelli creati dall'utente; quelli eliminati restano per lo storico
 let byId, available, parse, custom = [];
@@ -110,7 +144,7 @@ function render() {
   tabs.replaceChildren();
   bar.replaceChildren();
   main.replaceChildren();
-  if (editing) return foodForm(editing);
+  if (editing) return editing.profile ? profileForm() : foodForm(editing);
   if (pending) return confirmScreen();
   ["Giorno", "Settimana", "Mese", "Alimenti"].forEach((n, i) =>
     tabs.append(button(n, () => { tab = i; period = new Date(); render(); }, tab === i ? "pieno" : "")));
@@ -421,21 +455,110 @@ function periodScreen(week) {
   main.append(card);
 }
 function nutrientRows(box, s, prev) {
+  const profile = loadProfile(), refs = references(profile);
+  box.append(note(prev ? "Media al giorno rispetto ai LARN, sui soli giorni compilati." : "Quantità di oggi rispetto ai LARN. Per ogni valore: assunto / riferimento."));
+  if (!refs.kcal || !refs.prot) box.append(note("Imposta peso, altezza, età e attività per calorie, proteine, grassi e carboidrati.", "avviso"));
+  box.append(button("I miei riferimenti", () => { if (dlg.open) closeDialog(); openForm({ profile: true }); }, "largo"));
+  const at = key => KEYS.indexOf(key);
+  // totale di un nutriente; null se manca per tutti gli alimenti
+  const amount = (st, key) => {
+    if (key === "salt") { const v = amount(st, "na"); return v === null ? null : v * 2.5 / 1000; }
+    const i = at(key);
+    if (st.missing[i] === st.entries) return null;
+    // i riferimenti sui carboidrati non comprendono le fibre
+    return key === "carb" ? Math.max(0, st.total[i] - st.total[at("fib")]) : st.total[i];
+  };
   let partial = false;
-  for (const [key, name, unit] of NUTRIENTS) {
+  const list = NUTRIENTS.flatMap(n => n[0] === "na" ? [n, ["salt", "Sale (dal sodio)", "g"]] : [n]);
+  for (const [key, name, unit] of list) {
     if (!name) { box.append(el("h3", { textContent: key })); continue; }
-    const i = KEYS.indexOf(key);
-    const none = s.missing[i] === s.entries, some = !none && s.missing[i] > 0;
+    // il sodio e valutato come sale
+    const ref = key === "na" ? null : refs[key];
+    const total = amount(s, key);
+    const some = total !== null && s.missing[at(key === "salt" ? "na" : key)] > 0;
     partial = partial || some;
-    let label = name + (some ? " *" : ""), value = none ? "non disponibile" : `${num(s.total[i])} ${unit}`;
-    if (prev && !none) {
-      value += `\n${num(s.total[i] / s.days)} al giorno`;
-      if (prev.entries && prev.missing[i] < prev.entries) label += `\nprima: ${num(prev.total[i] / prev.days)} al giorno`;
+    const label = (key === "carb" ? "Carboidrati senza fibre" : name) + (some ? " *" : "");
+    if (total === null) { box.append(row(label, "non disponibile")); continue; }
+    const value = prev ? total / s.days : total;
+    const limit = ref && ref.max !== undefined && ref.min === undefined && ref.target === undefined;
+    const goal = ref ? (ref.target !== undefined ? ref.target : ref.max) : null;
+    const refText = !ref ? "" : ref.min !== undefined ? ` / ${num(Math.round(ref.min))}–${num(Math.round(ref.max))}` : ` / ${num(goal)}`;
+    let badge = "";
+    if (ref && ref.min !== undefined) badge = value < ref.min ? "sotto" : value > ref.max ? "sopra" : "ok";
+    else if (ref && goal > 0) badge = `${Math.round(value / goal * 100)}%`;
+    const item = el("div", { className: "rda" },
+      el("div", { className: "rda-testa" },
+        el("span", {}, label, limit ? el("span", { className: "tenue", textContent: " max" }) : null),
+        el("span", { className: "tenue", textContent: `${num(value)}${refText} ${unit}` }),
+        el("strong", { textContent: badge })));
+    if (ref && goal > 0) {
+      const over = (limit || ref.min !== undefined) && value > ref.max;
+      const fill = el("div", { className: over ? "oltre" : "" });
+      fill.style.width = `${Math.min(100, value / goal * 100)}%`;
+      item.append(el("div", { className: "barra", ariaHidden: "true" }, fill));
     }
-    box.append(row(label, value));
+    if (prev) {
+      const before = prev.entries ? amount(prev, key) : null;
+      item.append(el("div", { className: "tenue", textContent: `totale ${num(total)} ${unit}` + (before === null ? "" : ` · prima ${num(before / prev.days)} al giorno`) }));
+    }
+    box.append(item);
   }
   if (partial) box.append(note("* dato parziale: manca per qualche alimento, il valore reale è più alto."));
-  box.append(note("Stime da USDA SR28 (alimenti americani). Pasta, riso, carne e pesce: peso a crudo, salvo diversa indicazione. Integratori non inclusi."));
+  box.append(note("LARN V revisione (SINU), uomo adulto 18-59 anni. Le calorie sono una stima (Mifflin-St Jeor × attività), non un valore LARN. Alimenti di base da USDA SR28: pane e cereali possono risultare arricchiti. Integratori non inclusi."));
+}
+
+function profileForm() {
+  const pr = loadProfile();
+  const field = (label, value, placeholder) => {
+    const input = el("input", { type: "text", inputMode: "decimal", value: value ? String(value).replace(".", ",") : "", placeholder: placeholder || "" });
+    return { input, node: el("label", { className: "campo" }, el("span", { textContent: label }), input) };
+  };
+  main.append(el("h1", { textContent: "I miei riferimenti" }), note("Restano solo su questo telefono."));
+  const age = field("Età (18-59 anni)", pr.age), height = field("Altezza (cm)", pr.height), weight = field("Peso (kg)", pr.weight);
+  const pal = el("select", {}, ...PALS.map(([v, t]) => el("option", { value: v, textContent: t })));
+  pal.value = String(pr.pal || 1.6);
+  main.append(el("div", { className: "card" }, el("p", { className: "nota", textContent: "Profilo maschile" }), age.node, height.node, weight.node,
+    el("label", { className: "campo" }, el("span", { textContent: "Attività fisica" }), pal)));
+
+  const computed = references({ ...pr, own: {} }), inputs = {};
+  const box = el("details", { className: "card" }, el("summary", { textContent: "Valori personali (facoltativi)" }),
+    note("Lascia vuoto per usare i LARN. Il valore in grigio è quello attuale."));
+  const all = NUTRIENTS.filter(n => n[1] && n[0] !== "na").concat([["salt", "Sale, massimo", "g"]]);
+  for (const [key, label, unit] of all) {
+    const c = computed[key];
+    const f = field(`${label} (${unit})`, pr.own[key], c ? num(c.target !== undefined ? c.target : c.max) : "nessun riferimento");
+    inputs[key] = f.input;
+    box.append(f.node);
+  }
+  main.append(box);
+
+  const submit = () => {
+    const read = (input, min, max) => {
+      const t = input.value.trim().replace(",", ".");
+      if (!t) return null;
+      const v = Number(t);
+      return v >= min && v <= max ? v : undefined;
+    };
+    const bad = (input, msg) => { const d = input.closest("details"); if (d) d.open = true; input.focus(); toast(msg); };
+    const next = { pal: Number(pal.value), own: {} };
+    for (const [key, f, min, max, label] of [["age", age, 18, 59, "Età"], ["height", height, 120, 230, "Altezza (in cm)"], ["weight", weight, 35, 250, "Peso"]]) {
+      const v = read(f.input, min, max);
+      if (v === null || v === undefined) return bad(f.input, `Controlla: ${label}`);
+      next[key] = v;
+    }
+    for (const [key, input] of Object.entries(inputs)) {
+      const v = read(input, 0.001, 100000);
+      if (v === undefined) return bad(input, "Valore personale non valido");
+      if (v !== null) next.own[key] = v;
+    }
+    try { localStorage.setItem(PROFILE_STORE, JSON.stringify(next)); }
+    catch (e) { return toast("Salvataggio non riuscito."); }
+    toast("Riferimenti salvati");
+    history.back();
+  };
+  const ok = button("Salva", submit, "pieno");
+  ok.style.flex = 1;
+  bar.append(button("Annulla", () => history.back()), ok);
 }
 
 loadFoods();

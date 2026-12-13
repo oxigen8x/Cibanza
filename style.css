@@ -64,3 +64,11 @@ main>button.largo{width:100%;margin:4px 0 6px}
 .riga>:first-child .tenue{text-align:left}
 button.microfono{width:56px;height:56px;border-radius:28px;padding:0;flex:none;display:flex;align-items:center;justify-content:center}
 button.riga{min-height:40px;padding:4px 0}
+.rda{padding:7px 0}
+.rda-testa{display:flex;align-items:baseline;gap:8px;font-size:14px}
+.rda-testa>:first-child{flex:1;min-width:0}
+.rda-testa strong{min-width:44px;text-align:right}
+.barra{height:6px;border-radius:3px;background:#2E3632;margin-top:5px}
+.barra div{height:6px;border-radius:3px;background:#C6F24E}
+.barra div.oltre{background:#FFB86B}
+.rda>.tenue{font-size:12px;margin-top:3px}
