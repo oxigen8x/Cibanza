@@ -27,9 +27,11 @@ button.riga{width:100%;color:inherit;font-weight:400;border-radius:8px;padding:6
 .nav h1{font-size:18px;margin:0;text-align:center}
 h2{font-size:16px;margin:0 0 4px}
 h3{font-size:15px;color:var(--accent);margin:14px 0 2px}
-.quantita{display:flex;align-items:center;gap:8px;margin-top:8px}
-.quantita input{width:96px;text-align:center}
-.quantita span{flex:1}
+.quantita{display:flex;align-items:center;gap:10px;margin-top:8px}
+.quantita .quanto{flex:1;border:1px solid var(--track);background:var(--bg);color:var(--text)}
+button.tondo{width:48px;height:48px;padding:0;flex:none;border-radius:50%;background:var(--track);color:var(--text);font-size:24px}
+.testa-q{display:flex;align-items:center;justify-content:space-between;gap:8px}
+button.nome{padding:4px 0;text-align:left}
 dialog{border:0;border-radius:18px;width:min(92vw,520px);max-height:85dvh;padding:18px}
 dialog::backdrop{background:#0008}
 dialog label{display:block;margin:10px 0 4px}
@@ -131,3 +133,17 @@ button.scelta{display:block;width:100%;margin-top:6px}
 .onda i:nth-child(2n){animation-delay:-.4s}.onda i:nth-child(3n){animation-delay:-.7s}.onda i:nth-child(5n){animation-delay:-.2s}
 @keyframes onda{50%{transform:scaleY(1)}}
 @media (prefers-reduced-motion:reduce){.onda i{animation:none;transform:scaleY(.5)}}
+dialog.foglio{margin:auto auto 0;width:100%;max-width:640px;max-height:94dvh;border-radius:28px 28px 0 0;padding:18px 18px calc(16px + env(safe-area-inset-bottom))}
+.foglio h2{outline:none;font-size:21px;font-weight:800;margin-bottom:10px}
+.foglio>select{width:100%;margin-bottom:10px}
+.scelte{display:flex;flex-wrap:wrap;gap:8px}
+button.scelta-q{display:flex;flex-direction:column;align-items:center;justify-content:center;min-width:56px;padding:5px 14px;background:var(--track);color:var(--text);line-height:1.2}
+button.scelta-q small{font-size:11px;font-weight:400}
+button.scelta-q.attiva{background:var(--accent);color:var(--on)}
+.passo{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:12px 0;text-align:center}
+.passo .tondo{width:60px;height:60px;font-size:30px}
+.foglio input.numero{width:100%;max-width:190px;border:0;background:none;padding:0;text-align:center;font-size:52px;font-weight:800;line-height:1.1}
+.passo>div{flex:1;min-width:0}
+.totale-q{display:flex;justify-content:space-between;align-items:center;background:var(--bg);border-radius:16px;padding:12px 16px;margin-top:12px;font-size:18px}
+.totale-q .nota{margin:0}
+.totale-q .kcal{color:var(--accent)}

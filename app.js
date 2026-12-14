@@ -1,5 +1,5 @@
 "use strict";
-const VERSION = "v7"; // sw.js usa lo stesso numero nel nome della cache
+const VERSION = "v8"; // sw.js usa lo stesso numero nel nome della cache
 const STORE = "diario.voci.v1";
 const FOOD_STORE = "diario.alimenti.v1";
 const MEALS = ["Colazione", "Pranzo", "Spuntino", "Cena"];
@@ -120,7 +120,6 @@ const fmt = (d, o) => d.toLocaleDateString("it-IT", o);
 const int = v => String(Math.round(v));
 const num = v => v === 0 ? "0" : v.toLocaleString("it-IT", { maximumFractionDigits: Math.abs(v) >= 100 ? 0 : Math.abs(v) >= 10 ? 1 : 2 });
 const grams = s => { const v = Number(String(s).replace(",", ".")); return v > 0 && v <= 5000 ? v : 0; };
-const gramsInput = v => el("input", { type: "text", inputMode: "decimal", value: int(v), ariaLabel: "Grammi", onfocus: e => e.target.select() });
 let toastTimer;
 function toast(t) {
   $("toast").textContent = t;
@@ -134,10 +133,100 @@ function mealSelect(value, onchange) {
   return s;
 }
 function openDialog(...children) {
+  dlg.className = "";
+  dlg.oncancel = null;
   dlg.replaceChildren(...children);
   if (!dlg.open) dlg.showModal();
 }
 const closeDialog = () => dlg.close();
+
+// ---------- quantita ----------
+// 1 pezzo = peso del pezzo, che se non indicato coincide con la porzione standard
+function unitsFor(f) {
+  const u = [{ id: "pezzo", one: "pezzo", many: "pezzi", g: f.piece }];
+  if (f.portion !== f.piece) u.push({ id: "porzione", one: "porzione", many: "porzioni", g: f.portion });
+  const add = (id, one, many, g) => u.push({ id, one, many, g });
+  if (f.cat === "Bevande") { add("bicchiere", "bicchiere", "bicchieri", f.piece === 125 ? 125 : 200); add("tazzina", "tazzina", "tazzine", 30); add("tazza", "tazza", "tazze", 250); }
+  if (f.cat === "Condimenti") { add("cucchiaio", "cucchiaio", "cucchiai", 10); add("cucchiaino", "cucchiaino", "cucchiaini", 5); }
+  if (f.cat === "Frutta secca e semi") add("manciata", "manciata", "manciate", 30);
+  u.push({ id: "g", one: "g", many: "g", g: 1 });
+  return u;
+}
+// l'unita scelta vale solo se i grammi sono un numero intero di mezze unita
+function unitOf(f, gr, wanted) {
+  const list = unitsFor(f);
+  const u = list.find(x => x.id === wanted) || (wanted === "porzione" ? list[0] : null);
+  const half = u && gr / u.g * 2;
+  return u && u.id !== "g" && half >= 1 && Math.abs(half - Math.round(half)) < 1e-6 ? u : list[list.length - 1];
+}
+const round1 = v => Math.round(v * 10) / 10;
+const count = (n, u) => `${n === 0.5 ? "½" : num(n).replace(/,5$/, "½")} ${n <= 1 ? u.one : u.many}`;
+function amountText(f, gr, wanted) {
+  const u = unitOf(f, gr, wanted);
+  return u.id === "g" ? `${num(round1(gr))} g` : `${count(round1(gr / u.g), u)} · ${num(round1(gr))} g`;
+}
+const kcalText = (f, gr) => f.v[0] === null ? "kcal non disponibili" : `${int(f.v[0] * gr / 100)} kcal`;
+// un passo di − o +: mezza unita, oppure 10 g (1 g per le quantita piccole)
+function stepped(f, gr, wanted, dir) {
+  const u = unitOf(f, gr, wanted);
+  const size = u.id !== "g" ? u.g / 2 : gr + dir * 0.5 < 20 ? 1 : 10;
+  return Math.min(5000, Math.max(u.id !== "g" ? size : 1, round1(gr + dir * size)));
+}
+function roundButton(sign, label, onclick) {
+  const b = button(sign, onclick, "tondo");
+  b.ariaLabel = label;
+  return b;
+}
+// foglio dal basso: unita, − e +, scelte rapide, grammi e calorie
+function openQuantity(f, start, onConfirm, { label = "Conferma", before = [], extra = null } = {}) {
+  let unit = unitOf(f, start.grams, start.unit).id, gr = start.grams;
+  const last = load().filter(e => e.food === f.id).pop();
+  const units = el("div", { className: "scelte" }), quick = el("div", { className: "scelte" });
+  const value = el("input", { type: "text", inputMode: "decimal", className: "numero", onfocus: e => e.target.select() });
+  const unitName = el("div", { className: "nota" }), total = el("strong"), kcal = el("strong", { className: "kcal" });
+  const current = () => unitsFor(f).find(u => u.id === unit);
+  const chip = (text, sub, on, onclick) => {
+    const b = button("", onclick, on ? "scelta-q attiva" : "scelta-q");
+    b.ariaPressed = on;
+    b.append(el("span", { textContent: text }), ...(sub ? [el("small", { textContent: sub })] : []));
+    return b;
+  };
+  const draw = typed => {
+    const u = current(), n = gr / u.g;
+    units.replaceChildren(...unitsFor(f).map(x => chip(x.id === "g" ? "Grammi" : x.one[0].toUpperCase() + x.one.slice(1), x.id === "g" ? "" : `${num(x.g)} g`, x.id === unit, () => {
+      unit = x.id;
+      if (x.id !== "g") gr = x.g;
+      draw();
+    })));
+    if (!typed) value.value = gr > 0 ? String(round1(n)).replace(".", ",") : "";
+    value.ariaLabel = u.id === "g" ? "Grammi" : `Numero di ${u.many}`;
+    unitName.textContent = u.id === "g" ? "grammi (o ml)" : n <= 1 ? u.one : u.many;
+    const options = u.id !== "g" ? [0.5, 1, 1.5, 2].map(k => [k * u.g, count(k, { one: "", many: "" }).trim(), ""])
+      : [[f.portion, "porzione"], last ? [last.grams, "ultima volta"] : null, ...(f.portion > 20 ? [50, 100, 150] : [5, 10, 20]).map(g => [g, ""])]
+        .filter((o, i, all) => o && all.findIndex(x => x && x[0] === o[0]) === i).slice(0, 4)
+        .sort((a, b) => a[0] - b[0]).map(([g, sub]) => [g, `${num(g)} g`, sub]);
+    quick.replaceChildren(...options.map(([g, text, sub]) => chip(text, sub, Math.abs(g - gr) < 1e-6, () => { gr = g; draw(); })));
+    total.textContent = `${num(round1(gr))} g`;
+    kcal.textContent = kcalText(f, gr);
+  };
+  value.oninput = () => {
+    const v = Number(value.value.trim().replace(",", ".")) * current().g;
+    gr = v > 0 && v <= 5000 ? v : 0;
+    draw(true);
+  };
+  const step = dir => { gr = stepped(f, gr || current().g, unit, dir); draw(); };
+  openDialog(el("div", { className: "nota", textContent: f.cat }), el("h2", { textContent: f.name, tabIndex: -1 }), ...before, units,
+    el("div", { className: "passo" }, roundButton("−", "Diminuisci", () => step(-1)), el("div", {}, value, unitName), roundButton("+", "Aumenta", () => step(1))),
+    quick, el("div", { className: "totale-q" }, total, el("span", { className: "nota", textContent: "in totale" }), kcal),
+    el("div", { className: "azioni" }, extra, button("Annulla", closeDialog), button(label, () => {
+      if (!(gr > 0)) return toast("Quantità non valida");
+      closeDialog();
+      onConfirm(gr, unit);
+    }, "pieno")));
+  dlg.classList.add("foglio");
+  dlg.querySelector("h2").focus();
+  draw();
+}
 
 // ---------- schermate ----------
 function render() {
@@ -233,7 +322,7 @@ function dayScreen() {
       el("div", { className: "pasto" }, span("riquadro", "") , el("h2", { textContent: name }), el("span", { textContent: `${int(kcalOf(items))} kcal` })),
       ...items.map(e => {
         const b = button("", () => editEntry(e), "riga");
-        b.append(el("span", {}, e.food.name + " ", el("span", { className: "tenue", textContent: `${int(e.grams)} g` })),
+        b.append(el("span", {}, e.food.name + " ", el("span", { className: "tenue", textContent: amountText(e.food, e.grams, e.unit) })),
           el("span", { textContent: e.food.v[0] === null ? "–" : int(e.food.v[0] * e.grams / 100) }));
         return b;
       }),
@@ -263,18 +352,10 @@ function dayScreen() {
   bar.append(input, ok, mic);
 }
 function editEntry(e) {
-  const meal = mealSelect(e.meal), g = gramsInput(e.grams);
+  const meal = mealSelect(e.meal);
   const change = fn => { const all = load(), i = all.findIndex(x => x.id === e.id); if (i >= 0) fn(all, i); if (save(all)) { closeDialog(); render(); } };
-  openDialog(el("h2", { textContent: e.food.name }), el("label", { textContent: "Pasto" }), meal,
-    el("label", { textContent: "Grammi (o ml)" }), g,
-    el("div", { className: "azioni" },
-      button("Elimina", () => change((all, i) => all.splice(i, 1))),
-      button("Annulla", closeDialog),
-      button("Salva", () => {
-        const v = grams(g.value);
-        if (!v) return toast("Quantità non valida: nessuna modifica");
-        change((all, i) => { all[i].grams = v; all[i].meal = Number(meal.value); });
-      }, "pieno")));
+  openQuantity(e.food, e, (gr, unit) => change((all, i) => { Object.assign(all[i], { grams: gr, unit, meal: Number(meal.value) }); }),
+    { label: "Salva", before: [meal], extra: button("Elimina", () => change((all, i) => all.splice(i, 1))) });
 }
 
 // ---------- conferma ----------
@@ -285,7 +366,7 @@ function understand(sentence) {
   draft = sentence;
   if (r.yesterday) day = addDays(new Date(), -1);
   unknown = r.unknown;
-  pending = r.items.map(i => ({ date: iso(day), meal: i.meal >= 0 ? i.meal : defaultMeal(), food: i.food, grams: i.grams, estimated: i.estimated }));
+  pending = r.items.map(i => ({ date: iso(day), meal: i.meal >= 0 ? i.meal : defaultMeal(), food: i.food, grams: i.grams, unit: i.unit, estimated: i.estimated }));
   history.pushState({ confirm: true }, "");
   render();
 }
@@ -300,14 +381,16 @@ function confirmScreen() {
     note(`${fmt(day, { weekday: "long", day: "numeric", month: "long" })}\n«${draft}»`));
   if (unknown.length) main.append(note(`Non riconosciuto: ${unknown.join(", ")}. Controlla e, se serve, usa «Aggiungi dall'elenco».`, "avviso"));
   for (const e of pending) {
-    const g = gramsInput(e.grams);
-    g.oninput = () => { e.grams = grams(g.value); };
+    const set = (gr, unit) => { e.grams = gr; e.unit = unit; e.estimated = false; const top = main.scrollTop; render(); main.scrollTop = top; };
+    const step = dir => { const u = unitOf(e.food, e.grams, e.unit).id; set(stepped(e.food, e.grams, u, dir), u); };
+    const amount = button(amountText(e.food, e.grams, e.unit), () => openQuantity(e.food, e, set), "quanto");
     main.append(el("div", { className: "card" },
-      button(`${e.food.name}  ▾`, () => pickFood(e)),
+      el("div", { className: "testa-q" }, button(`${e.food.name}  ▾`, () => pickFood(e), "nome"), el("span", { className: "nota", textContent: kcalText(e.food, e.grams) })),
       e.food.approx ? note("Valori di un alimento simile (approssimati)") : null,
       mealSelect(e.meal, v => { e.meal = v; }),
-      el("div", { className: "quantita" }, g, el("span", { className: "nota", textContent: e.estimated ? "g (quantità ipotizzata)" : "g" }),
-        button("Togli", () => { pending.splice(pending.indexOf(e), 1); render(); }))));
+      el("div", { className: "quantita" }, roundButton("−", "Diminuisci", () => step(-1)), amount, roundButton("+", "Aumenta", () => step(1))),
+      e.estimated ? note("Quantità ipotizzata: controlla", "avviso") : null,
+      button("Togli", () => { pending.splice(pending.indexOf(e), 1); render(); })));
   }
   main.append(button("+ Aggiungi dall'elenco", () => pickFood(null)),
     button("+ Crea nuovo alimento", () => openForm({ food: null, name: unknown[0] || "" })));
@@ -317,7 +400,7 @@ function confirmScreen() {
     if (bad) return toast("Controlla la quantità di: " + bad.food.name);
     const all = load();
     let id = all.reduce((m, e) => Math.max(m, e.id), 0);
-    for (const e of pending) all.push({ id: ++id, date: e.date, meal: e.meal, food: e.food.id, grams: e.grams });
+    for (const e of pending) all.push({ id: ++id, date: e.date, meal: e.meal, food: e.food.id, grams: e.grams, unit: unitOf(e.food, e.grams, e.unit).id });
     if (!save(all)) return;
     draft = ""; tab = 0;
     history.back();
@@ -364,10 +447,12 @@ function pickFood(target) {
   const list = el("div", { className: "elenco" });
   const search = el("input", { placeholder: "Cerca un alimento", ariaLabel: "Cerca un alimento" });
   const choose = f => {
-    if (target) target.food = f;
-    else pending.push({ date: iso(day), meal: pending.length ? pending[pending.length - 1].meal : defaultMeal(), food: f, grams: f.portion, estimated: true });
     closeDialog();
-    render();
+    if (target) { target.food = f; return render(); }
+    openQuantity(f, { grams: f.portion, unit: "porzione" }, (gr, unit) => {
+      pending.push({ date: iso(day), meal: pending.length ? pending[pending.length - 1].meal : defaultMeal(), food: f, grams: gr, unit, estimated: false });
+      render();
+    }, { label: "Aggiungi" });
   };
   const filter = () => list.replaceChildren(...results(search.value, 60, f => button(f.name, () => choose(f))));
   // cambiando un alimento partono subito le varianti con la stessa prima parola
@@ -417,7 +502,7 @@ function foodForm({ food, name, copy }) {
   const cat = el("select", {}, ...CATEGORIES.map(c => el("option", { value: c, textContent: c })));
   cat.value = base && CATEGORIES.includes(base.cat) ? base.cat : "Piatti pronti";
   const portion = field("Porzione abituale, in g o ml (usata se non dici la quantità)", base ? shown(base.portion) : "100", true);
-  const piece = field("Peso di un pezzo o di una fetta, in g (facoltativo)", base && base.piece !== base.portion ? shown(base.piece) : "", true);
+  const piece = field("Peso di un pezzo, in g (se vuoto: 1 pezzo = porzione)", base && base.piece !== base.portion ? shown(base.piece) : "", true);
   main.append(el("div", { className: "card" }, title.node, others.node,
     el("label", { className: "campo" }, el("span", { textContent: "Tipologia" }), cat), portion.node, piece.node));
 
@@ -500,8 +585,8 @@ function addToPending(item) {
   for (const e of pending) if (e.food.id === item.id) e.food = item;
   const found = r.items.filter(i => i.food.id === item.id);
   if (!pending.some(e => e.food.id === item.id)) {
-    for (const i of found.length ? found : [{ grams: item.portion, estimated: true, meal: -1 }])
-      pending.push({ date: iso(day), meal: i.meal >= 0 ? i.meal : defaultMeal(), food: item, grams: i.grams, estimated: i.estimated });
+    for (const i of found.length ? found : [{ grams: item.portion, unit: "porzione", estimated: true, meal: -1 }])
+      pending.push({ date: iso(day), meal: i.meal >= 0 ? i.meal : defaultMeal(), food: item, grams: i.grams, unit: i.unit, estimated: i.estimated });
   }
   unknown = r.unknown;
 }

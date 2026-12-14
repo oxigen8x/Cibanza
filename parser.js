@@ -46,6 +46,13 @@ function homeUnit(w, f) {
   if (/^(porzione|porzioni|piatto|piatti|ciotola|ciotole|vasetto|vasetti)$/.test(w)) return f.portion;
   return 0;
 }
+// nome dell'unita detta, per mostrarla nella scelta della quantita
+function unitName(w) {
+  const all = [[/^cucchiain[oi]$|^filo$/, "cucchiaino"], [/^cucchiai[o]?$/, "cucchiaio"], [/^bicchier[ei]$/, "bicchiere"], [/^tazzin[ae]$/, "tazzina"],
+    [/^tazz[ae]$/, "tazza"], [/^manciat[ae]$/, "manciata"], [/^(porzion[ei]|piatt[oi]|ciotol[ae]|vasett[oi])$/, "porzione"], [/^(fett[ae]|pezz[oi])$/, "pezzo"]];
+  const hit = all.find(([r]) => r.test(w));
+  return hit ? hit[1] : "g";
+}
 function mealOf(w) {
   if (w === "colazione" || w === "stamattina") return 0;
   if (w === "pranzo") return 1;
@@ -77,10 +84,12 @@ function makeParser(foods) {
       if (n !== null) first = i - 1; else n = 1;
       it.grams = (n + extra) * unit;
       it.estimated = exact === 0;
+      it.unit = exact ? "g" : unitName(w);
     } else {
       n = number(w);
       if (n === null) return false;
       it.grams = (n + extra) * f.piece;
+      it.unit = "pezzo";
     }
     for (let j = first; j <= end; j++) used[j] = true;
     return true;
@@ -94,6 +103,7 @@ function makeParser(foods) {
     if (!exact || /^(di|d)$/.test(t[from + 2] || "")) return;
     it.grams = n * exact;
     it.estimated = false;
+    it.unit = "g";
     used[from] = used[from + 1] = true;
   }
   return function parse(text) {
@@ -110,7 +120,7 @@ function makeParser(foods) {
     let previous = 0;
     for (const [a, b] of found) {
       const f = names.get(t.slice(a, b).join(" "));
-      const it = { food: f, grams: f.portion, estimated: true, meal: -1 };
+      const it = { food: f, grams: f.portion, unit: "porzione", estimated: true, meal: -1 };
       const negated = a > 0 && t[a - 1] === "senza";
       if (!before(t, used, previous, a, f, it)) after(t, used, b, f, it);
       previous = b;
