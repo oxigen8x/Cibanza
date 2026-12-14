@@ -22,11 +22,9 @@ const ICONS = {
   "Altro": '<path d="M5 12h.01M12 12h.01M19 12h.01"/>'
 };
 const MEAL_ICONS = ["alba", "sole", "biscotto", "luna"];
-const BOWL = '<path d="M22 50h56c0 16-12 27-28 27S22 66 22 50z" class="f-accent"/><circle cx="39" cy="37" r="6" class="f-text"/><circle cx="55" cy="30" r="6" class="f-accent"/><circle cx="65" cy="40" r="4" class="f-text"/>';
 const PALETTE_ICON = '<path d="M12 3a9 9 0 1 0 0 18c2 0 2-1.5 1.500-2.500s0-2.500 2-2.500h2.500c2 0 3-1.500 3-4 0-5-4-9-9-9zM7.500 12h.01M10 7.500h.01M15 7.500h.01"/>';
 function span(cls, html) { const n = document.createElement("span"); n.className = cls; n.innerHTML = html; return n; }
 const icon = (name, size = 22) => span("icona", `<svg aria-hidden="true" width="${size}" height="${size}" viewBox="0 0 24 24">${ICONS[name] || name}</svg>`);
-const bowl = size => span("ciotola", `<svg aria-hidden="true" width="${size}" height="${size}" viewBox="16 16 68 68">${BOWL}</svg>`);
 function ring(size, width, frac, inner) {
   const r = (size - width) / 2, c = 2 * Math.PI * r, m = size / 2;
   const n = span("anello" + (frac > 1 ? " oltre" : ""), `<svg aria-hidden="true" width="${size}" height="${size}"><circle cx="${m}" cy="${m}" r="${r}" stroke-width="${width}" class="traccia"/>${frac > 0 ? `<circle cx="${m}" cy="${m}" r="${r}" stroke-width="${width}" class="pieno-" stroke-dasharray="${c * Math.min(frac, 1)} ${c}" transform="rotate(-90 ${m} ${m})"/>` : ""}</svg>`);

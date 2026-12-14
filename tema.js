@@ -7,7 +7,7 @@ function themeChoice() {
 function applyTheme(choice = themeChoice()) {
   const light = choice === "light" || (choice === "auto" && lightQuery.matches);
   document.documentElement.dataset.theme = light ? "light" : "dark";
-  document.querySelector('meta[name="theme-color"]').content = light ? "#F7F4EC" : "#0E1210";
+  document.querySelector('meta[name="theme-color"]').content = light ? "#F4F3EF" : "#18191B";
 }
 applyTheme();
 lightQuery.addEventListener("change", () => applyTheme());

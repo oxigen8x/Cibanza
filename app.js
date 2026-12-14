@@ -1,5 +1,5 @@
 "use strict";
-const VERSION = "v8"; // sw.js usa lo stesso numero nel nome della cache
+const VERSION = "v9"; // sw.js usa lo stesso numero nel nome della cache
 const STORE = "diario.voci.v1";
 const FOOD_STORE = "diario.alimenti.v1";
 const MEALS = ["Colazione", "Pranzo", "Spuntino", "Cena"];
@@ -306,7 +306,7 @@ function dayScreen() {
   const theme = button("", themeDialog, "tema");
   theme.ariaLabel = "Cambia tema";
   theme.append(icon(PALETTE_ICON));
-  main.append(el("header", { className: "marchio" }, bowl(34), el("strong", { textContent: "Cibanza" }), theme));
+  main.append(el("header", { className: "marchio" }, el("img", { src: "ciotola.png", alt: "" }), el("strong", { textContent: "Cibanza" }), theme));
   navigator_(today ? "Oggi" : fmt(day, { weekday: "long", day: "numeric", month: "long" }), n => { day = addDays(day, n); }, !today);
   main.append(weekStrip(refs));
   const list = between(date, date), s = stats(list);
@@ -338,7 +338,7 @@ function dayScreen() {
       openDialog(el("h2", { textContent: "Nutrienti del giorno" }), box, el("div", { className: "azioni" }, button("Chiudi", closeDialog, "pieno")));
     }, "largo"), note("Tocca un alimento per correggerlo o eliminarlo."));
   } else {
-    main.append(el("div", { className: "vuoto" }, el("div", { className: "disco" }, bowl(110)), el("h2", { textContent: "La ciotola è vuota" }),
+    main.append(el("div", { className: "vuoto" }, el("div", { className: "disco" }, el("img", { src: "ciotola.png", alt: "" })), el("h2", { textContent: "La ciotola è vuota" }),
       note("Scrivi o detta, per esempio:\n«a pranzo 80 grammi di pasta al pomodoro e una mela»")));
   }
 
