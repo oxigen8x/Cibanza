@@ -1,5 +1,5 @@
 "use strict";
-const VERSION = "v9"; // sw.js usa lo stesso numero nel nome della cache
+const VERSION = "v10"; // sw.js usa lo stesso numero nel nome della cache
 const STORE = "diario.voci.v1";
 const FOOD_STORE = "diario.alimenti.v1";
 const MEALS = ["Colazione", "Pranzo", "Spuntino", "Cena"];
@@ -334,8 +334,12 @@ function dayScreen() {
     if (advice) main.append(advice);
     main.append(button("Tutti i nutrienti di questo giorno", () => {
       const box = el("div");
-      nutrientRows(box, s);
-      openDialog(el("h2", { textContent: "Nutrienti del giorno" }), box, el("div", { className: "azioni" }, button("Chiudi", closeDialog, "pieno")));
+      const show = () => {
+        const box = el("div");
+        nutrientRows(box, s, null, list, show);
+        openDialog(el("h2", { textContent: "Nutrienti del giorno" }), box, el("div", { className: "azioni" }, button("Chiudi", closeDialog, "pieno")));
+      };
+      show();
     }, "largo"), note("Tocca un alimento per correggerlo o eliminarlo."));
   } else {
     main.append(el("div", { className: "vuoto" }, el("div", { className: "disco" }, el("img", { src: "ciotola.png", alt: "" })), el("h2", { textContent: "La ciotola è vuota" }),
@@ -656,10 +660,35 @@ function periodScreen(week) {
   const split = splitBar([["Proteine", at("prot") * 4], ["Carboidrati", Math.max(0, at("carb") - at("fib")) * 4], ["Grassi", at("fat") * 9]]);
   if (split) main.append(split);
   const card = el("div", { className: "card" }, el("h2", { textContent: "Nutrienti: totale e media al giorno" }));
-  nutrientRows(card, s, prev);
+  nutrientRows(card, s, prev, list);
   main.append(card);
 }
-function nutrientRows(box, s, prev) {
+// da quali alimenti arriva un nutriente, in percentuale del totale
+function sourcesSheet(list, key, label, unit, back) {
+  const at = KEYS.indexOf(key === "salt" ? "na" : key), k = key === "salt" ? 2.5 / 1000 : 1;
+  const by = new Map();
+  let none = 0;
+  for (const e of list) {
+    if (e.food.v[at] === null) { none++; continue; }
+    const g = by.get(e.food.id) || { name: e.food.name, v: 0 };
+    // i carboidrati si contano senza fibre, come nella riga
+    const raw = key === "carb" ? Math.max(0, e.food.v[at] - (e.food.v[KEYS.indexOf("fib")] || 0)) : e.food.v[at];
+    g.v += raw * e.grams / 100 * k; by.set(e.food.id, g);
+  }
+  const rows = [...by.values()].filter(g => g.v > 0).sort((a, b) => b.v - a.v), tot = rows.reduce((t, g) => t + g.v, 0);
+  const body = el("div", { className: "fonti" });
+  rows.forEach(g => {
+    const pct = g.v / tot * 100, bar = el("div", { className: "barra", ariaHidden: "true" }, el("div"));
+    bar.firstChild.style.width = `${pct}%`;
+    body.append(el("div", { className: "fonte" }, el("div", { className: "rda-testa" }, el("span", { textContent: g.name }),
+      el("span", { className: "tenue", textContent: `${num(g.v)} ${unit}` }), el("strong", { textContent: pct < 1 ? "<1%" : `${Math.round(pct)}%` })), bar));
+  });
+  if (!rows.length) body.append(note("Nessun alimento di oggi contiene questo nutriente."));
+  openDialog(...[el("h2", { textContent: label }), note(`Da quali alimenti arrivano ${num(tot)} ${unit}.`), body,
+    none ? note(`${none} ${none === 1 ? "alimento non ha" : "alimenti non hanno"} il dato e ${none === 1 ? "non è contato" : "non sono contati"}.`, "avviso") : null,
+    el("div", { className: "azioni" }, button(back ? "Indietro" : "Chiudi", back || closeDialog, "pieno"))].filter(Boolean));
+}
+function nutrientRows(box, s, prev, entries, back) {
   const profile = loadProfile(), refs = references(profile);
   box.append(note(prev ? "Media al giorno rispetto ai LARN, sui soli giorni compilati." : "Quantità di oggi rispetto ai LARN. Per ogni valore: assunto / riferimento."));
   if (!refs.kcal || !refs.prot) box.append(note("Imposta peso, altezza, età e attività per calorie, proteine, grassi e carboidrati.", "avviso"));
@@ -691,7 +720,7 @@ function nutrientRows(box, s, prev) {
     let badge = "";
     if (ref && ref.min !== undefined) badge = value < ref.min ? "sotto" : value > ref.max ? "sopra" : "ok";
     else if (ref && goal > 0) badge = `${Math.round(value / goal * 100)}%`;
-    const item = el("div", { className: "rda" },
+    const item = el(entries ? "button" : "div", { className: "rda", type: "button", onclick: entries ? () => sourcesSheet(entries, key, key === "carb" ? "Carboidrati senza fibre" : name, unit, back) : null },
       el("div", { className: "rda-testa" },
         el("span", {}, label, limit ? el("span", { className: "tenue", textContent: " max" }) : null),
         el("span", { className: "tenue", textContent: `${num(value)}${refText} ${unit}` }),

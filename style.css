@@ -167,3 +167,8 @@ dialog{border-top:1px solid var(--filo);box-shadow:inset 0 1px 0 var(--luce)}
 .disco{background:var(--scanalatura);border:8px solid var(--filo)}.disco img{width:140px}
 #metallo stop{stop-color:#A9CC4C}#metallo stop:first-child{stop-color:#E9F7B4}#metallo stop:nth-child(3){stop-color:#86AC33}#metallo stop:last-child{stop-color:#CFE886}
 html[data-theme=light] #metallo stop{stop-color:#35703F}html[data-theme=light] #metallo stop:first-child,html[data-theme=light] #metallo stop:last-child{stop-color:#6FAE78}
+button.rda{display:block;width:100%;text-align:left;color:inherit;font-weight:400;border-radius:10px;padding:7px 4px;min-height:0}
+button.rda{position:relative;padding-right:18px}
+button.rda::after{content:"›";position:absolute;right:2px;top:5px;color:var(--muted);font-size:18px}
+.fonte{padding:7px 0}.fonte .rda-testa>:first-child{flex:1}
+.fonti{max-height:55dvh;overflow-y:auto}
